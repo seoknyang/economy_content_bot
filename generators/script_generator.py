@@ -2,22 +2,23 @@ import json
 import os
 import time
 from datetime import datetime
-import google.generativeai as genai
+from google import genai
 from config.settings import GEMINI_API_KEY, SCRIPTS_DIR
 
-_GEMINI_CALL_INTERVAL = 5  # 초 (무료 등급: 분당 15회 → 4초 간격이면 안전)
+_GEMINI_MODEL = "gemini-2.5-flash"
+_GEMINI_CALL_INTERVAL = 5
 
 
-def _generate(model, prompt: str) -> str:
+def _generate(client, prompt: str) -> str:
     """Rate limit 대응 재시도 포함 Gemini 호출."""
     for attempt in range(5):
         try:
-            response = model.generate_content(prompt)
+            response = client.models.generate_content(model=_GEMINI_MODEL, contents=prompt)
             time.sleep(_GEMINI_CALL_INTERVAL)
             return response.text
         except Exception as e:
             err = str(e)
-            if "429" in err or "quota" in err.lower() or "rate" in err.lower():
+            if "429" in err or "quota" in err.lower() or "rate limit" in err.lower() or "exhausted" in err.lower():
                 wait = 60 * (attempt + 1)
                 print(f"  [Rate Limit] {wait}초 대기 후 재시도 ({attempt+1}/5)...")
                 time.sleep(wait)
@@ -30,8 +31,7 @@ def generate_script(videos: list[dict]) -> dict:
     """3단계 프롬프트로 유튜브 원고를 생성합니다."""
     print("[2/5] 원고 생성 중 (3단계 프로세스)...")
 
-    genai.configure(api_key=GEMINI_API_KEY)
-    model = genai.GenerativeModel("gemini-2.5-flash")
+    client = genai.Client(api_key=GEMINI_API_KEY)
 
     # 영상 요약 정보 구성
     video_summaries = []
@@ -53,7 +53,7 @@ def generate_script(videos: list[dict]) -> dict:
 [참고 영상 목록]
 {videos_text}"""
 
-    step1_result = _generate(model, step1_prompt)
+    step1_result = _generate(client,step1_prompt)
     print("  → STEP 1 완료")
 
     # STEP 2: 뼈대 잡기 (도입부 + 3막 8장, 장당 400자)
@@ -67,65 +67,41 @@ def generate_script(videos: list[dict]) -> dict:
 [기획안]
 {step1_result}"""
 
-    step2_result = _generate(model, step2_prompt)
+    step2_result = _generate(client,step2_prompt)
     print("  → STEP 2 완료")
 
-    # STEP 3: 본문 작성 (도입부 + 8장 전체를 한 번에)
-    print("  → STEP 3: 본문 작성 중 (전체 한 번에)...")
-    step3_prompt = f"""# 작업 목표
-도입부와 1장~8장, 총 9개 챕터의 상세 대본을 순서대로 모두 작성해 주세요.
+    # STEP 3: 본문 작성 (챕터별 개별 작성)
+    section_names = ["도입부", "1막 1장", "1막 2장", "1막 3장", "2막 4장", "2막 5장", "2막 6장", "3막 7장", "3막 8장"]
+    chapter_keys = ["도입부", "1장", "2장", "3장", "4장", "5장", "6장", "7장", "8장"]
 
-# 필수 집필 가이드 (Tone & Manner)
-1. **분량:** 각 챕터당 공백 포함 한글 1,300~1,500자 내외.
+    step3_guide = """# 필수 집필 가이드 (Tone & Manner)
+1. **분량:** 공백 포함 한글 1,300~1,500자 내외.
 2. **문체 스타일:**
    - 문장은 짧고 간결하게 끊어주세요.
    - 문장 종결 어미(~입니다, ~하죠, ~라는 겁니다) 사용
    - 비유의 구체화: 추상적인 개념 대신 메인 비유를 활용해 눈앞에 그려지듯 묘사하세요.
    - 냉철하지만 따뜻한 톤 유지
-3. **몰입 장치:** 각 챕터 초반에 강력한 질문이나 숫자로 시작하세요.
-4. **브릿지 멘트:** 각 챕터 끝에 다음 내용이 궁금해지는 연결 멘트를 넣으세요.
+3. **몰입 장치:** 챕터 초반에 강력한 질문이나 숫자로 시작하세요.
+4. **브릿지 멘트:** 챕터 끝에 다음 내용이 궁금해지는 연결 멘트를 넣으세요.
 5. **출력형식:** 주제, 소제목, 시간, BGM 제외. 원고만 줄글로 작성.
-6. **절대 금지:** "저는 ~년 경력의 ~전문가입니다" 같은 자기소개 문구 금지. 화자는 익명의 내레이터입니다.
+6. **절대 금지:** "저는 ~년 경력의 ~전문가입니다" 같은 자기소개 문구 금지. 화자는 익명의 내레이터입니다."""
 
-# 출력 구분 형식
-각 챕터는 반드시 아래 구분자로 시작해주세요:
-[도입부]
-(도입부 원고)
+    full_scripts = []
+    for key in chapter_keys:
+        print(f"  → STEP 3 [{key}] 작성 중...")
+        prompt = f"""# 작업 목표
+아래 뼈대 구조를 참고하여 [{key}]의 상세 대본만 작성해 주세요.
 
-[1장]
-(1장 원고)
-
-...
-
-[8장]
-(8장 원고)
+{step3_guide}
 
 [뼈대 구조]
 {step2_result}"""
-
-    step3_result = _generate(model, step3_prompt)
+        result = _generate(client, prompt)
+        full_scripts.append(result.strip())
     print("  → STEP 3 완료")
 
-    # 챕터별 분리
-    section_names = ["도입부", "1막 1장", "1막 2장", "1막 3장", "2막 4장", "2막 5장", "2막 6장", "3막 7장", "3막 8장"]
-    chapter_keys = ["도입부", "1장", "2장", "3장", "4장", "5장", "6장", "7장", "8장"]
-    full_scripts = []
-    for i, key in enumerate(chapter_keys):
-        start_marker = f"[{key}]"
-        next_marker = f"[{chapter_keys[i+1]}]" if i + 1 < len(chapter_keys) else None
-        if start_marker in step3_result:
-            start = step3_result.index(start_marker) + len(start_marker)
-            end = step3_result.index(next_marker) if next_marker and next_marker in step3_result else len(step3_result)
-            full_scripts.append(step3_result[start:end].strip())
-        else:
-            full_scripts.append("")
-
-    # STEP 4: 이미지 프롬프트 생성 (전체 한 번에)
-    print("  → STEP 4: 이미지 프롬프트 생성 중 (전체 한 번에)...")
-    full_script_text = "\n\n".join(
-        f"[{key}]\n{script}" for key, script in zip(chapter_keys, full_scripts)
-    )
-    image_prompt_request = f"""# 작업 목표
+    # STEP 4: 이미지 프롬프트 생성 (챕터별 개별 생성)
+    image_prompt_guide = """# 작업 목표
 당신은 문장을 이미지 프롬프트로 바꾸는 것이 목표입니다.
 해당 대사를 어떻게 하면 시청자에게 시각적으로 잘 전달할 수 있을지 고민하여 대답합니다.
 
@@ -140,32 +116,20 @@ A flat vector-style cartoon
 이미지에 한국어 문구를 그려야 할 경우, 영문 프롬프트에 영어로 적지 않고 한국어로만 적어주세요.
 
 # 출력형식
-각 챕터는 [도입부], [1장] ... [8장] 구분자로 나눠서 출력하고,
-챕터 내에서는 아래 형식으로 작성하세요:
-{{번호}}
-{{문장}}: 문장 내용
-{{영문}}: 영문 프롬프트
-{{번역}}: 프롬프트 한국어 번역본
+아래 형식으로 작성하세요:
+{번호}
+{문장}: 문장 내용
+{영문}: 영문 프롬프트
+{번역}: 프롬프트 한국어 번역본"""
 
-[전체 대본]
-{full_script_text}"""
-
-    raw_all_image_prompts = _generate(model, image_prompt_request).strip()
-    print("  → STEP 4 완료")
-
-    # 챕터별 이미지 프롬프트 분리
     sections = []
-    for i, (name, key, script) in enumerate(zip(section_names, chapter_keys, full_scripts)):
-        start_marker = f"[{key}]"
-        next_key = chapter_keys[i+1] if i + 1 < len(chapter_keys) else None
-        next_marker = f"[{next_key}]" if next_key else None
+    for name, key, script in zip(section_names, chapter_keys, full_scripts):
+        print(f"  → STEP 4 [{key}] 이미지 프롬프트 생성 중...")
+        prompt = f"""{image_prompt_guide}
 
-        if start_marker in raw_all_image_prompts:
-            start = raw_all_image_prompts.index(start_marker) + len(start_marker)
-            end = raw_all_image_prompts.index(next_marker) if next_marker and next_marker in raw_all_image_prompts else len(raw_all_image_prompts)
-            raw_section = raw_all_image_prompts[start:end].strip()
-        else:
-            raw_section = ""
+[대본]
+{script}"""
+        raw_section = _generate(client, prompt).strip()
 
         image_prompts = []
         image_sentences = []
@@ -185,14 +149,31 @@ A flat vector-style cartoon
             "script": script,
             "image_prompts_raw": raw_section,
             "image_prompts": image_prompts,
-            "image_sentences": image_sentences,  # 이미지별 대응 문장
+            "image_sentences": image_sentences,
         })
+    print("  → STEP 4 완료")
+
+    # STEP 5: 썸네일 프롬프트 생성
+    print("  → STEP 5: 썸네일 프롬프트 생성 중...")
+    thumbnail_prompt = f"""이 경제 콘텐츠의 주제를 가장 강렬하게 표현하는 유튜브 썸네일 이미지를 위한 영문 이미지 생성 프롬프트를 작성하세요.
+
+조건:
+- 스타일: A flat vector-style cartoon, eye-catching, bold YouTube thumbnail
+- 경제/금융 주제가 명확히 드러날 것
+- 텍스트 없이 이미지만으로 표현
+- 50단어 이내의 영문 프롬프트만 출력 (설명 없이)
+
+[주제 요약]
+{step1_result[:800]}"""
+    thumbnail_concept = _generate(client, thumbnail_prompt).strip()
+    print("  → STEP 5 완료")
 
     script_data = {
         "title": "",
         "step1_analysis": step1_result,
         "step2_outline": step2_result,
         "sections": sections,
+        "thumbnail_concept": thumbnail_concept,
     }
 
     # 파일 저장

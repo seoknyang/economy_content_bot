@@ -48,10 +48,10 @@ def run_pipeline():
     # ──────────────────────────────────────────────
 
     # 4. TTS 음성 생성
-    audio_map = generate_all_audio(script_data)
+    audio_map, alignment_map = generate_all_audio(script_data)
 
     # 5. 영상 합성
-    output_path = produce_video(script_data, image_map, audio_map)
+    output_path = produce_video(script_data, image_map, audio_map, alignment_map)
 
     print("\n" + "=" * 50)
     print("  파이프라인 완료!")

@@ -8,6 +8,7 @@ YOUTUBE_API_KEY = os.getenv("YOUTUBE_API_KEY")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 ELEVENLABS_API_KEY = os.getenv("ELEVENLABS_API_KEY")
 ELEVENLABS_VOICE_ID = os.getenv("ELEVENLABS_VOICE_ID")
+HF_API_KEY = os.getenv("HF_API_KEY")
 
 # YouTube 수집 설정
 YOUTUBE_SEARCH_KEYWORDS = ["경제", "주식", "부동산", "금리", "환율", "재테크", "투자"]

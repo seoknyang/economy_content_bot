@@ -3,7 +3,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from googleapiclient.discovery import build
 from youtube_transcript_api import YouTubeTranscriptApi
-import google.generativeai as genai
+from google import genai
 from config.settings import (
     YOUTUBE_API_KEY, YOUTUBE_MAX_RESULTS,
     YOUTUBE_DAYS_RANGE, YOUTUBE_REGION, YOUTUBE_LANGUAGE,
@@ -13,16 +13,16 @@ from config.settings import (
 _GEMINI_MODEL = "gemini-2.5-flash"
 
 
-def _gemini_generate(model, prompt: str) -> str:
+def _gemini_generate(client, prompt: str) -> str:
     """Rate limit 대응 재시도 포함 Gemini 호출."""
     for attempt in range(5):
         try:
-            response = model.generate_content(prompt)
+            response = client.models.generate_content(model=_GEMINI_MODEL, contents=prompt)
             time.sleep(5)
             return response.text
         except Exception as e:
             err = str(e)
-            if "429" in err or "quota" in err.lower() or "rate" in err.lower() or "exhausted" in err.lower():
+            if "429" in err or "quota" in err.lower() or "rate limit" in err.lower() or "exhausted" in err.lower():
                 wait = 60 * (attempt + 1)
                 print(f"  [Rate Limit] {wait}초 대기 후 재시도 ({attempt+1}/5)...")
                 time.sleep(wait)
@@ -33,11 +33,10 @@ def _gemini_generate(model, prompt: str) -> str:
 
 def get_hot_keywords() -> list[str]:
     """Gemini에게 오늘의 핫한 경제 뉴스 주제 5개를 요청합니다."""
-    genai.configure(api_key=GEMINI_API_KEY)
-    model = genai.GenerativeModel(_GEMINI_MODEL)
+    client = genai.Client(api_key=GEMINI_API_KEY)
     today = datetime.now().strftime("%Y년 %m월 %d일")
     prompt = f"{today} 기준으로 대한민국에서 가장 핫한 경제뉴스 주제 5개를 알려줘. 각 주제는 유튜브 검색 키워드로 쓸 수 있게 짧게(10자 이내) 작성하고, 번호 없이 줄바꿈으로만 구분해서 출력해줘."
-    text = _gemini_generate(model, prompt)
+    text = _gemini_generate(client, prompt)
     keywords = [line.strip() for line in text.strip().splitlines() if line.strip()][:5]
     return keywords
 
